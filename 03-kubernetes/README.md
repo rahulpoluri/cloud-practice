@@ -134,3 +134,30 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
      controller keeps ALB targets in sync as pods come and go.
   Rule: 1–2 services → skip Ingress · many services / deploy from Helm/Git → Ingress.
   Interview line: "On AWS I'd use the ALB controller and let the ALB terminate TLS with ACM."
+
+## How a cluster is set up
+- "Master" is now called the **control plane**.
+- **Every machine** gets: container runtime (containerd) · **kubelet** (node agent) · kube-proxy.
+- Roles with **kubeadm** (the standard tool):
+  1. one machine: `kubeadm init` → becomes **control plane** (API server, etcd, scheduler, controller-manager run as pods there).
+  2. the others: `kubeadm join <api-server> --token …` → become **workers**, register with the API server.
+  3. install a **network plugin (CNI)** — Calico / Flannel — so pods on different machines can talk.
+- Control plane is **tainted** by default → app pods don't land on it (reserved for cluster brains).
+- Production HA: **3 control-plane nodes** behind a load balancer (etcd needs a majority vote) + as many workers as needed.
+- In practice nobody does this by hand:
+  - **Managed (EKS / GKE / AKS)** → cloud runs the control plane, you only add workers. What most companies use.
+  - **k3s** → lightweight K8s, one command per machine; small / edge setups.
+  - **kind** → each "node" is a Docker container on the laptop; learning only.
+- Interview line: "Workers run kubelet + runtime + kube-proxy; the control plane runs API server, etcd, scheduler,
+  controller-manager. In production I'd use EKS so AWS runs the control plane."
+
+## Is K8s worth it on 2 big servers? (usually no)
+- **No real HA with 2**: etcd needs a majority → 3 nodes to survive one failure. With 2, lose the wrong one → cluster
+  can't decide anything.
+- **Overhead**: run + upgrade control plane, networking, certs — just to place apps on 2 boxes you could place by hand.
+- **Little gain**: K8s shines at packing many services onto many machines + auto-replacing failures.
+- Better fit: **Docker Compose or systemd + Ansible** deploys, Nginx/HAProxy in front of both (= the tonies setup).
+  Want K8s features on small hardware → **k3s**.
+- Still worth it if: the team already runs K8s everywhere (same tooling) or you're about to grow to many services/nodes.
+- Interview line: "For two servers I'd use Compose plus Ansible behind a load balancer. Kubernetes pays off with many
+  services or many nodes, and real HA needs at least 3 control-plane nodes."
