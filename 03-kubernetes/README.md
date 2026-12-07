@@ -99,3 +99,38 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
 - **Deployment file = what to run + how many** (replicas + pod template with labels). **Service file = how to reach them**
   (`selector` = same label, `port` → `targetPort`). They never reference each other — **the label is the link**.
   `kubectl apply -f deployment.yaml -f service.yaml`
+
+## Ingress — the HTTP front door
+- Service (ClusterIP) = **inside** the cluster only, L4 (TCP). Browser can't reach it.
+- **Ingress = HTTP router at the cluster edge**: host/path routing to Services (core job) + TLS termination.
+  `/api` → fastapi-svc · `/` → frontend-svc · `admin.x.com` → admin-svc. One entry point instead of one LB per Service.
+- Two parts: **Ingress object** = the rules (YAML, does nothing alone) · **Ingress controller** = the program that runs them
+  (Nginx pods, or the AWS Load Balancer Controller). It watches the API server and updates itself.
+- Path: browser → cloud LB → ingress controller (TLS ends, route by host/path) → Service → healthy pod.
+- Analogy: Service = a department's phone extension · Ingress = building reception, one front door.
+- = the reverse proxy (Nginx) idea, configured the K8s way. Successor: **Gateway API** (same idea, more flexible).
+
+## Jobs — run to completion
+- Deployment = keep running forever (exits → restarted). Wrong for one-off work.
+- **Job** = run the pod until it exits 0, retry on failure (`backoffLimit`), then stop. **CronJob** = a Job on a schedule.
+- Examples: DB migration before a release (Helm `pre-upgrade` hook) · hourly cleanup of uploads stuck in `uploading`.
+- Why not `alembic upgrade head` in the container start command: 3 replicas → 3 migrations race (locks, failed ALTER);
+  during a rollout old pods still serve while the schema changes under them. Fine on one server, not with replicas.
+
+## Confused me — Ingress vs ALB
+- *"Why an LB if the Service already load-balances?"* — Service balances **inside** the cluster; something must get traffic
+  **in** from outside. Service = internal switchboard, LB/Ingress = front door.
+- *"Is Ingress for TLS + certificates?"* — no, its core is **routing**. TLS is a side job; certs come from helpers
+  (cert-manager + Let's Encrypt, or ACM on AWS) — the Ingress just points at them.
+- *"Can't the ALB terminate TLS?"* — yes. Who terminates TLS depends on the **controller**:
+  - **NLB + Nginx ingress**: NLB passes TCP through, Nginx terminates TLS + routes. Portable, you manage certs/pods.
+  - **AWS Load Balancer Controller**: an Ingress object creates an **ALB**; the ALB terminates TLS (ACM cert, free +
+    auto-renew) and routes. No Nginx. AWS-only; group Ingresses or you get one ALB each.
+- *"Can I run K8s without Ingress since the ALB does both?"* — yes, Ingress is optional:
+  1. `Service type: LoadBalancer` per app → one NLB each, no path routing. OK for 1–2 services.
+  2. Hand-built ALB (Terraform) → `NodePort` → routing lives **outside** K8s, every new service = Terraform change,
+     ALB sees nodes not pods.
+  3. Ingress + ALB controller → the ALB still does the work; Ingress = routing described **next to the app** in YAML,
+     controller keeps ALB targets in sync as pods come and go.
+  Rule: 1–2 services → skip Ingress · many services / deploy from Helm/Git → Ingress.
+  Interview line: "On AWS I'd use the ALB controller and let the ALB terminate TLS with ACM."
