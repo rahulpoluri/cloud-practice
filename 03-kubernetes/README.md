@@ -168,3 +168,54 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
 - Still worth it if: the team already runs K8s everywhere (same tooling) or you're about to grow to many services/nodes.
 - Interview line: "For two servers I'd use Compose plus Ansible behind a load balancer. Kubernetes pays off with many
   services or many nodes, and real HA needs at least 3 control-plane nodes."
+
+## YAML anatomy (Deployment = manager + Pod template)
+- Every object: `apiVersion` · `kind` · `metadata` (who am I) · `spec` (desired state). `status` = actual state, K8s fills it.
+- Deployment spec answers 4 questions: **how many** (`replicas`) · **which are mine** (`selector.matchLabels`) ·
+  **what does each look like** (`template` = a Pod minus apiVersion/kind → metadata + spec AGAIN, Russian dolls).
+- `name` = "this one" (unique, plain string) · `labels` = "all of these" (tags many objects share; selector matches them).
+- Template labels must match the selector → else API server rejects (otherwise the RS would create pods forever).
+- Boilerplate generator: `kubectl create deployment web --image=nginx:1.27 --replicas=3 --dry-run=client -o yaml > f.yaml`
+  (works for deployment/service/job/configmap/secret — NOT pvc/statefulset). Delete the empty `{}` lines.
+- Check: `--dry-run=client` = only parses YAML · `--dry-run=server` = API server validates fields, saves nothing.
+- Look up any field: `kubectl explain deployment.spec.template` / `kubectl explain pvc.spec`.
+- Imperative `kubectl create deployment X --image=…` (flags) vs declarative `kubectl apply -f file.yaml` (name/kind inside file).
+
+## Rollouts
+- Template change → NEW ReplicaSet scales up, old one scales to 0 (kept for rollback, `revisionHistoryLimit` 10).
+- One RS = one pod version; Deployment = the manager that moves between RSes.
+- `kubectl rollout history deployment/web` · `kubectl rollout undo deployment/web` (toggles last two; `--to-revision=N`).
+- Delete a pod → RS controller sees want 3 / have 2 → NEW pod object (new random name) → scheduler → kubelet → containerd.
+
+## Volumes, PVC, PV
+- Container filesystem dies with the pod; each pod has its own (file written in one pod is not in its siblings).
+- **PVC** = request ("1Gi, ReadWriteOnce") · **PV** = actual disk · **StorageClass** decides where (kind: `standard` /
+  local-path; EKS: gp3/EBS) and creates the PV automatically (dynamic provisioning).
+- `WaitForFirstConsumer` → PVC stays **Pending** until a pod uses it (disk created on the node the scheduler picked).
+- Reclaim `Delete` → deleting the PVC deletes the data. Real DBs: `Retain`.
+- `ReadWriteOnce` = one node → don't scale such a Deployment past 1 (works on 1-node kind = production trap).
+- Pod needs BOTH halves, linked by name:
+  ```yaml
+  containers: [{name: nginx, image: nginx:1.27,
+                volumeMounts: [{name: data, mountPath: /usr/share/nginx/html}]}]   # WHERE
+  volumes: [{name: data, persistentVolumeClaim: {claimName: db}}]                  # WHICH disk
+  ```
+- Only paths under `mountPath` survive. A mount COVERS what the image had there (nginx index.html → 403).
+  Never mount over code/config folders; use dedicated data dirs.
+- Other volume sources, same slot: `emptyDir` (scratch, dies with pod) · `configMap` · `secret`.
+- Managed DB (RDS): no PVC at all — app connects over the network, creds from a Secret (optional `ExternalName` Service).
+
+## StatefulSet
+- Deployment pods are identical (one template → one shared claimName, random names).
+- StatefulSet = **stable name** (`pg-0`) + **own disk per pod** via `volumeClaimTemplates` (PVC name =
+  `<claim>-<pod>` = `pg-pg-0`) + **ordered** start/stop + `serviceName` (headless Service → DNS `pg-0.pg`).
+- Stable name is what makes the disk reattach: pod `pg-0` dies → new `pg-0` → same PVC → same data (proved with a row).
+- `volumeClaimTemplates` sits at StatefulSet `spec` level (same indent as `template`), NOT inside the pod spec.
+- Quirk: a crash-looping STS pod can block the rollout of a fixed template → `kubectl delete pod pg-0`.
+- Interview line: "StatefulSet = stable identity + its own disk per pod + ordered startup, for pods that aren't
+  interchangeable (DB primary/replica, Kafka). In prod I'd still prefer RDS for Postgres."
+
+## Debugging order
+1. `kubectl logs <pod>` → what the APP said (e.g. POSTGRES_PASSWORD missing — K8s never checks env var names).
+2. `kubectl describe pod <pod>` → what K8s said (Events: scheduling, image pull, volume).
+- `kubectl exec -it <pod> -- sh` (not docker: kind pods run under containerd inside the node container).
