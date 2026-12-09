@@ -215,6 +215,29 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
 - Interview line: "StatefulSet = stable identity + its own disk per pod + ordered startup, for pods that aren't
   interchangeable (DB primary/replica, Kafka). In prod I'd still prefer RDS for Postgres."
 
+## Headless Service
+- Problem: pod IPs change on restart → clients need a stable NAME, and for a DB they need a SPECIFIC pod (write to primary).
+- Normal Service = one virtual IP, load-balances across pods (any copy will do).
+- Headless = same YAML + `clusterIP: None` → no virtual IP, no load balancing; DNS returns each pod's own IP.
+- Name format: `<pod>.<service>.<namespace>.svc.cluster.local` → in the same namespace just `pg-0.pg`.
+- StatefulSet links to it with `serviceName: pg` (must match the Service's `metadata.name`).
+- Missing Service → `nslookup pg-0.pg` = NXDOMAIN; after creating it → resolves to pg-0's IP.
+- A bare `pg-0` only resolves inside pg-0 itself (its own hostname); from other pods you need `pg-0.pg`.
+- Not a sticky session: sticky = load balancer still picks a pod and remembers; headless = no LB, the client picks by name.
+- Real charts ship BOTH: normal Service for clients (`mydb-postgresql`) + headless for identity (`mydb-postgresql-hl`).
+- Test a name from inside the cluster: `kubectl exec -it <pod> -- sh` then `getent hosts pg-0.pg`
+  (nginx/postgres images have no nslookup), or a throwaway pod:
+  `kubectl run dns-test --rm -it --image=busybox:1.36 --restart=Never -- nslookup pg-0.pg`.
+
+## Resources: requests vs limits
+- `requests` = guaranteed minimum (scheduler reserves it); `limits` = ceiling (memory over limit → OOMKilled).
+- PVC uses the same shape: `resources.requests.storage: 1Gi` = "at least 1Gi"; limits rarely used there.
+
+## Access modes
+- RWO = one NODE read-write (EBS) · RWX = many nodes (EFS/NFS) · ROX = many read-only · RWOP = one POD.
+- `[ReadWriteOnce]` is YAML list shorthand for `- ReadWriteOnce`.
+- Deployment with replicas 3 + one RWO claim works on single-node kind but breaks in multi-node cloud → StatefulSet.
+
 ## Debugging order
 1. `kubectl logs <pod>` → what the APP said (e.g. POSTGRES_PASSWORD missing — K8s never checks env var names).
 2. `kubectl describe pod <pod>` → what K8s said (Events: scheduling, image pull, volume).

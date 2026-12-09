@@ -3,4 +3,6 @@
 - `pvc.yaml` — PersistentVolumeClaim `db`, 1Gi RWO, default StorageClass.
 - `sts.yaml` — Postgres StatefulSet `pg` with `volumeClaimTemplates` (PVC per pod).
   Password is a throwaway local value for kind; real setups use a Secret.
+- `pg-svc.yaml` — headless Service `pg` (`clusterIP: None`) that gives `pg-0` the DNS name `pg-0.pg`.
+- `test_deployment.yaml` — Deployment written from blank (rep) with the volumes/volumeMounts pair.
 Concepts: see ../README.md (YAML anatomy, Rollouts, Volumes, StatefulSet, Debugging).
