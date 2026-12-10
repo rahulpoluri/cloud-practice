@@ -186,6 +186,8 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
 - One RS = one pod version; Deployment = the manager that moves between RSes.
 - `kubectl rollout history deployment/web` · `kubectl rollout undo deployment/web` (toggles last two; `--to-revision=N`).
 - Delete a pod → RS controller sees want 3 / have 2 → NEW pod object (new random name) → scheduler → kubelet → containerd.
+- Only a change under `spec.template` makes a new RS. `replicas` change = scale only. The pod-name middle part is the template hash.
+- Change the template BACK to an old version → no new RS: same hash → the old RS is scaled up again.
 
 ## Volumes, PVC, PV
 - Container filesystem dies with the pod; each pod has its own (file written in one pod is not in its siblings).
@@ -237,6 +239,25 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
 - RWO = one NODE read-write (EBS) · RWX = many nodes (EFS/NFS) · ROX = many read-only · RWOP = one POD.
 - `[ReadWriteOnce]` is YAML list shorthand for `- ReadWriteOnce`.
 - Deployment with replicas 3 + one RWO claim works on single-node kind but breaks in multi-node cloud → StatefulSet.
+
+## Probes
+- Crash (process exits) → kubelet restarts it automatically (RESTARTS +1, repeated = CrashLoopBackOff). No probe needed.
+- `readinessProbe` = "ready for traffic?" Fail → pod removed from the Service, NOT restarted (READY 0/1, STATUS Running, 0 restarts).
+- `livenessProbe` = "alive or frozen?" Fail N times → kubelet kills + restarts the container.
+- Sits inside the container, same level as `ports`:
+  ```yaml
+  readinessProbe:
+    httpGet: {path: /, port: 80}
+    periodSeconds: 5
+  ```
+  200–399 = pass.
+- Rollout + failing readiness = rollout STALLS: new RS 1 desired / 0 ready, old RS keeps serving → a broken release can't take the app down.
+
+## PVC Pending?
+- StorageClass `volumeBindingMode: WaitForFirstConsumer` (kind's `standard`) → PVC stays Pending until a pod uses it (disk is created on the pod's node). `kubectl describe pvc <name>` → Events.
+
+## Generate YAML instead of typing
+- `kubectl create deployment web --image=nginx:1.27 --replicas=3 --dry-run=client -o yaml > web.yaml` → skeleton (no ports, no volumes).
 
 ## Debugging order
 1. `kubectl logs <pod>` → what the APP said (e.g. POSTGRES_PASSWORD missing — K8s never checks env var names).
