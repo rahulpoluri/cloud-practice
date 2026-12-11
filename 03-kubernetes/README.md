@@ -232,7 +232,20 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
   `kubectl run dns-test --rm -it --image=busybox:1.36 --restart=Never -- nslookup pg-0.pg`.
 
 ## Resources: requests vs limits
-- `requests` = guaranteed minimum (scheduler reserves it); `limits` = ceiling (memory over limit → OOMKilled).
+- `requests` = guaranteed minimum → used by the SCHEDULER to pick a node (placement). `limits` = ceiling → enforced by the kernel at runtime (protection).
+- Why: without limits one leaking pod can fill the node → Linux kills processes at random, innocent pods die = "noisy neighbour".
+- Memory = incompressible (can't take it back without losing data) → over limit = container OOMKilled, `Exit Code: 137` (128 + SIGKILL 9), restarts → CrashLoopBackOff.
+- CPU = compressible (it's time) → over limit = THROTTLED (fewer CPU time slices, runs slower), never killed.
+- Request bigger than any node's free capacity → pod `Pending` forever, Events: `FailedScheduling ... Insufficient memory` from `default-scheduler`. Nothing starts, so nothing restarts.
+- limit must be ≥ request, or the API rejects the object.
+- Setting the numbers: measure first (`kubectl top`, Grafana, CloudWatch) → request ≈ typical usage, limit ≈ peak + headroom → adjust.
+- Find the proof: `kubectl describe pod <pod>` → `Last State: Terminated / Reason: OOMKilled / Exit Code: 137` (STATUS shows OOMKilled only briefly).
+  ```yaml
+  resources:
+    requests: {memory: "50Mi", cpu: "100m"}
+    limits:   {memory: "100Mi"}
+  ```
+- Test image: `polinux/stress` with `args: ["--vm","1","--vm-bytes","150M","--vm-hang","1"]` = eats 150 MB. args = what the APP does; resources = what K8s enforces.
 - PVC uses the same shape: `resources.requests.storage: 1Gi` = "at least 1Gi"; limits rarely used there.
 
 ## Access modes
@@ -252,12 +265,28 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
   ```
   200–399 = pass.
 - Rollout + failing readiness = rollout STALLS: new RS 1 desired / 0 ready, old RS keeps serving → a broken release can't take the app down.
+- Readiness keeps probing forever → a recovered pod rejoins traffic automatically. But it only HIDES a stuck pod, never repairs it → that's liveness' job.
+- Liveness fail → the CONTAINER restarts (pod name, node, volumes stay; RESTARTS +1). Time to restart = `periodSeconds × failureThreshold` (5 × 3 = 15 s).
+- After each restart READY is 0/1 until the first readiness pass (a fresh container starts not-ready).
+- CrashLoopBackOff = restart delay grows 10 s, 20 s, 40s … max 5 min.
+- ⚠️ Wrong liveness probe (e.g. path that 404s) does NOT stall the rollout if readiness passes → every pod restarts in a loop = self-inflicted outage. Liveness should check "is the process stuck", not dependencies.
+  ```yaml
+  livenessProbe:
+    httpGet: {path: /, port: 80}
+    periodSeconds: 5
+    failureThreshold: 3
+  ```
 
 ## PVC Pending?
 - StorageClass `volumeBindingMode: WaitForFirstConsumer` (kind's `standard`) → PVC stays Pending until a pod uses it (disk is created on the pod's node). `kubectl describe pvc <name>` → Events.
 
 ## Generate YAML instead of typing
 - `kubectl create deployment web --image=nginx:1.27 --replicas=3 --dry-run=client -o yaml > web.yaml` → skeleton (no ports, no volumes).
+
+## Logs
+- App stdout/stderr → files on the node; kubelet rotates them (default 10 MB × 5 files); `kubectl logs` reads the current one; pod deleted = logs gone.
+- `kubectl logs <pod> --tail=20` = last 20 lines.
+- Production: ship off the node — Fluent Bit as a DaemonSet (one pod per node) tails `/var/log/containers/` → CloudWatch Logs / Loki. On EKS: CloudWatch Observability add-on, IAM via IRSA.
 
 ## Debugging order
 1. `kubectl logs <pod>` → what the APP said (e.g. POSTGRES_PASSWORD missing — K8s never checks env var names).
