@@ -277,6 +277,20 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
     failureThreshold: 3
   ```
 
+## Namespaces
+- Problem: same name = same object → a 2nd `apply` of `web` OVERWRITES the first (silently).
+- Namespace = a folder for names: `default/web` and `dev/web` are two separate objects.
+- No `-n` → `default`. `kube-system` = K8s's own parts (leave alone). kind adds `local-path-storage`.
+- NAMESPACED: pods, Deployments, ReplicaSets, Services, PVCs, Secrets, ConfigMaps.
+- CLUSTER-WIDE: nodes, PVs, StorageClasses, namespaces themselves. (PVC = app's request → namespaced; PV = the disk → cluster-wide.)
+- A pod only sees PVCs / Secrets / ConfigMaps in ITS namespace. Services are namespaced too, but reachable from other namespaces by DNS: `api.test.svc.cluster.local`.
+- Can't move an object to another namespace → recreate it there (same YAML + `-n`) incl. its PVC/Secrets; PVC data does NOT come along.
+- `kubectl delete namespace dev` deletes EVERYTHING inside.
+- Tried: `test_deployment.yaml` (mounts PVC `data` from default) applied with `-n dev` → apply succeeds, pod Pending:
+  `persistentvolumeclaim "data" not found`. K8s does not check references at apply time.
+- Same exercise showed rollout maths: replicas 3, maxSurge 25% → rounds UP = 1, maxUnavailable 25% → rounds DOWN = 0
+  → old RS 3 running + new RS 1 Pending = 4 pods; rollout stalls, old version keeps serving.
+
 ## PVC Pending?
 - StorageClass `volumeBindingMode: WaitForFirstConsumer` (kind's `standard`) → PVC stays Pending until a pod uses it (disk is created on the pod's node). `kubectl describe pvc <name>` → Events.
 

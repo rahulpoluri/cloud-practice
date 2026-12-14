@@ -42,3 +42,13 @@ kubectl rollout status deployment/web
 kubectl rollout history deployment/web
 kubectl rollout undo deployment/web      # back to previous ReplicaSet
 ```
+
+## Namespaces
+```bash
+kubectl get namespaces                               # list the folders
+kubectl create namespace dev
+kubectl create deployment web --image=nginx:1.27 -n dev   # -n = inside that namespace
+kubectl get deployments -n dev
+kubectl get rs -n dev                                # old vs new ReplicaSet during a stalled rollout
+kubectl delete namespace dev                         # deletes everything inside
+```
