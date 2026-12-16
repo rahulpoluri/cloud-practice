@@ -291,6 +291,32 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
 - Same exercise showed rollout maths: replicas 3, maxSurge 25% → rounds UP = 1, maxUnavailable 25% → rounds DOWN = 0
   → old RS 3 running + new RS 1 Pending = 4 pods; rollout stalls, old version keeps serving.
 
+## Jobs and CronJobs
+- A **Deployment** keeps a container running forever: if the process exits, it restarts it (CrashLoopBackOff) and never gives up.
+  A one-off script (migration, backup) in a Deployment runs again on every restart.
+- A **Job** runs a pod until it **succeeds once**, then stays `Completed`. Pod READY `0/1` is normal for a finished Job.
+- `restartPolicy` must be `Never` or `OnFailure` (never `Always`).
+  - `Never`: each retry is a **new pod** (new name suffix, RESTARTS 0); old failed pods stay so you can read their logs.
+  - `OnFailure`: the container restarts **inside the same pod**.
+- `backoffLimit: 3` = 1 try + 3 retries, waits grow between tries, then the Job is `Failed`. `backoffLimit` exists only on Jobs.
+- A Job never scales itself. More pods only if you ask: `completions` (how many must succeed) + `parallelism` (how many at once).
+  Kubernetes does not split the work; each pod must know its slice (queue, or `completionMode: Indexed`).
+- A **CronJob** is a Job on a schedule: CronJob → Job → Pod, each layer with its own `spec`
+  (`spec.jobTemplate.spec.template.spec`).
+- `schedule` has 5 fields: minute hour day-of-month month day-of-week. `"*/1 * * * *"` = every minute, `"0 2 * * *"` = 02:00 daily.
+- Defaults: keeps the last 3 successful and 1 failed Job (`successfulJobsHistoryLimit`, `failedJobsHistoryLimit`); older ones are deleted.
+- Deleting the CronJob also deletes the Jobs it created.
+
+## Ingress
+- A Service of type ClusterIP is only reachable inside the cluster. An **Ingress** routes outside HTTP traffic to Services
+  by host and path (`/` → web, `/api` → api).
+- The Ingress object is only **rules**. An **Ingress controller** (installed separately) reads them and does the routing.
+  - nginx controller: load balancer → nginx controller pods → Service → pod.
+  - AWS Load Balancer Controller (EKS): reads the Ingress and **creates an ALB** with those rules; the ALB sends traffic straight to pods.
+- No controller installed → `apply` succeeds, but ADDRESS stays empty and nothing is routed. No error.
+- `ingressClassName` picks which controller owns the Ingress (CLASS `<none>` = not set).
+- 503 from the ingress = the backend is missing: Service not created, or no ready pods behind it.
+
 ## PVC Pending?
 - StorageClass `volumeBindingMode: WaitForFirstConsumer` (kind's `standard`) → PVC stays Pending until a pod uses it (disk is created on the pod's node). `kubectl describe pvc <name>` → Events.
 

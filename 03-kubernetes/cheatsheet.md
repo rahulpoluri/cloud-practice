@@ -52,3 +52,24 @@ kubectl get deployments -n dev
 kubectl get rs -n dev                                # old vs new ReplicaSet during a stalled rollout
 kubectl delete namespace dev                         # deletes everything inside
 ```
+
+## Jobs and CronJobs
+```bash
+kubectl apply -f job.yaml
+kubectl get jobs                         # STATUS Complete / Failed, COMPLETIONS 1/1
+kubectl logs job/onetimejob              # type/name: kubectl finds the Job's pod
+kubectl get cronjobs
+kubectl get cronjob cronjob -o yaml | grep -i history   # see the default history limits
+kubectl delete cronjob cronjob           # also deletes its Jobs
+```
+
+## Ingress (kind)
+```bash
+kubectl label node learn-control-plane ingress-ready=true   # kind controller only runs on a labelled node
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+kubectl get pods -n ingress-nginx        # controller lives in its own namespace
+kubectl get ingress                      # ADDRESS empty = no controller picked it up
+kubectl port-forward -n ingress-nginx svc/ingress-nginx-controller 8080:80   # tunnel Mac:8080 → controller
+curl localhost:8080
+```
+
