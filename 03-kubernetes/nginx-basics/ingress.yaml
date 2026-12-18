@@ -3,6 +3,9 @@ kind: Ingress
 metadata:
   name: ingress
 spec:
+  tls:
+    - hosts: [api.localhost]
+      secretName: api-tls
   rules:
     - http:
         paths:
@@ -13,3 +16,21 @@ spec:
                 name: web
                 port:
                   number: 80
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  number: 80
+    - host: api.localhost
+      http: 
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  number: 80
+
