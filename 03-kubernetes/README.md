@@ -311,11 +311,39 @@ kind = the builder; kubectl = the remote control. On AWS, EKS replaces kind, kub
 - A Service of type ClusterIP is only reachable inside the cluster. An **Ingress** routes outside HTTP traffic to Services
   by host and path (`/` → web, `/api` → api).
 - The Ingress object is only **rules**. An **Ingress controller** (installed separately) reads them and does the routing.
-  - nginx controller: load balancer → nginx controller pods → Service → pod.
+  - nginx controller: load balancer → nginx controller pods → app pod directly (the Service only tells it which pods exist).
   - AWS Load Balancer Controller (EKS): reads the Ingress and **creates an ALB** with those rules; the ALB sends traffic straight to pods.
 - No controller installed → `apply` succeeds, but ADDRESS stays empty and nothing is routed. No error.
 - `ingressClassName` picks which controller owns the Ingress (CLASS `<none>` = not set).
 - 503 from the ingress = the backend is missing: Service not created, or no ready pods behind it.
+
+### Who picks the pod? Outside vs inside traffic
+```mermaid
+flowchart TD
+    B["Browser<br/>(outside traffic)"] --> IS["Ingress Service<br/>the pipe: only forwards"]
+    IS --> IP["Ingress pod (nginx)<br/>the brain: reads the rules, picks a pod"]
+    W["web pod<br/>(inside traffic)"] --> AS["api Service<br/>spreads traffic over pods"]
+    AS -. "list of pods" .-> IP
+    IP --> P["api pods<br/>(one of them answers)"]
+    AS --> P
+```
+- **Outside**: the ingress **pod** routes and load-balances, straight to pod IPs. Its Service only forwards.
+- **Inside** (pod → pod): go through the Service, because pod IPs change and the Service name does not.
+- The ingress pod can use pod IPs safely because it watches the Kubernetes API for the current list (EndpointSlices of the Service).
+- Default behaviour of ingress-nginx; other controllers can differ.
+- See it: `kubectl get endpointslices -l kubernetes.io/service-name=api`
+
+## HPA (Horizontal Pod Autoscaler)
+- A Deployment only keeps a count. The **HPA** changes that count (`replicas`) between `minReplicas` and `maxReplicas`; the Deployment still creates/removes the pods.
+- Pods needed = current pods × actual % ÷ target %, rounded up. 3 pods at 100%, target 50% → 6.
+- The % is **usage ÷ CPU request**. No request → TARGETS `<unknown>` → no scaling.
+- Numbers come from **metrics-server** (separate install, in `kube-system`; also powers `kubectl top`). The HPA itself is a built-in object.
+- kind only: metrics-server needs `--kubelet-insecure-tls`. Never in production.
+- Scale-down waits ~5 min of low load by default (`behavior.scaleDown.stabilizationWindowSeconds`).
+- Leave `replicas` out of the Deployment when an HPA owns it, or every deploy resets the count (Helm charts do this with `if not autoscaling.enabled`).
+- HPA = more **pods**; Cluster Autoscaler = more **nodes**.
+- Tried: `hpa.yaml` (3–8 pods, 50%) + busybox load loop → 3 → 4 → 8 pods, back to 3 after the load stopped.
+- `kubectl get hpa -w` · `kubectl describe hpa web` (why it scaled or didn't) · `kubectl autoscale deployment web --cpu=50% --min=3 --max=8`
 
 ## PVC Pending?
 - StorageClass `volumeBindingMode: WaitForFirstConsumer` (kind's `standard`) → PVC stays Pending until a pod uses it (disk is created on the pod's node). `kubectl describe pvc <name>` → Events.

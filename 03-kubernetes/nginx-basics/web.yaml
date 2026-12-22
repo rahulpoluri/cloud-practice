@@ -15,6 +15,9 @@ spec:
           name: nginx
           ports:
             - containerPort: 80
+          resources:
+            requests:
+              cpu: 100m
           volumeMounts:
             - mountPath: /usr/data
               name: data
