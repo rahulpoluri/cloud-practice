@@ -15,3 +15,14 @@
 
 - **Pitfall:** liveness hides a deadlock by restarting, it does not fix it
 - **Docs:** [probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)
+
+## Service unreachable, pods all Running 1/1
+- **Symptom:** a client gets `connection refused` from the Service, but the app pods are `Running` and ready
+- **Where to look:** `kubectl -n NAMESPACE describe svc NAME` -> **Endpoints** is empty
+- **Cause:** the Service selector (`app: payments`) does not match the pod labels (`app: payments-api`), so the Service has no pods to send to
+- **Confirm:** `kubectl -n NAMESPACE get pods --show-labels` and compare with the selector
+- **Fix:** change the Service selector and apply. A Deployment's own selector is immutable, so changing that side means recreating it
+- **Why it looked healthy:** readiness checks the pod directly, not through the Service
+- **Prevent:** call the app once through the Service after every deploy
+- **Good to know:** `pod-template-hash` is added by the Deployment to keep old and new ReplicaSets apart
+- **Docs:** [debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/)

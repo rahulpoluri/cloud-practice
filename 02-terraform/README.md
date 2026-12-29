@@ -28,13 +28,30 @@ Describe the end state in code; Terraform works out the steps and makes the real
 - `+` create, `-` destroy, `~` change in place, `-/+` replace (destroy first), `+/-` replace (create first)
 - Look at the destroy number and `forces replacement` before typing yes
 
+## Variables, locals, outputs
+| Piece | File | Job |
+|---|---|---|
+| `variable` | `variables.tf` | declares an input: type, description, optional default. Use: `var.NAME` |
+| values | `terraform.tfvars` | plain `name = value`, loaded automatically; no expressions allowed |
+| `locals` | `locals.tf` | calculated inside, cannot be set from outside. Use: `local.NAME` |
+| `output` | `outputs.tf` | result shown after apply; `terraform output NAME` reads it from the state |
+
+- **Same code for test and production:** `terraform apply -var-file=prod.tfvars`
+- **Which value wins:** default < `TF_VAR_name` < `terraform.tfvars` < `-var` / `-var-file`
+- Value inside text: `"web-${var.external_port}"`. Conditional: `condition ? if_true : if_false`
+- `terraform console` tests expressions without changing anything
+- `sensitive = true` hides a value on screen, **not** in the state file
+
 ## Pitfalls I hit
 - **No rollback.** What succeeded stays done, what failed is only reported
 - **Renaming a label** = destroy + create, unrelated jobs. The create failed and my running container was gone. Use a `moved` block
 - **`create_before_destroy`** only works if old and new can exist side by side; a fixed name or port clashes
 - **tainted** = created but failed, gets replaced. **deposed** = old one set aside until the new one works
 - **Typo in `-replace`** shows "No changes" without a warning. Check with `state list`
+- **Changed a default and nothing happened?** A `.tfvars` file is overriding it
+- **`Argument or block definition required`** in `locals`: the name is missing, every line is `name = value`
 - `docker_image` is owned by Terraform: `destroy` deletes the image too, unless `keep_locally = true`
 
 ## Docs
+- [input variables](https://developer.hashicorp.com/terraform/language/values/variables) · [outputs](https://developer.hashicorp.com/terraform/language/values/outputs) · [locals](https://developer.hashicorp.com/terraform/language/values/locals)
 - [lifecycle](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle) · [plan](https://developer.hashicorp.com/terraform/cli/commands/plan) · [Docker provider](https://registry.terraform.io/providers/kreuzwerker/docker/latest/docs)
