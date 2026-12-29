@@ -54,6 +54,31 @@ Describe the end state in code; Terraform works out the steps and makes the real
 - Registry page of a data source: **Required** = what I give, **Read-Only** = what I get back. An `output` prints one of them
 - `terraform plan -destroy` previews a destroy; `terraform state show ADDRESS` lists every field
 
+## Import and drift
+**Drift** = someone changed the real world by hand. `plan` refreshes everything in the state, so it only sees what Terraform already manages.
+
+| What happened by hand | `plan` shows | What to do |
+|---|---|---|
+| changed (`docker rename site-admin admin-new`) | replace or change | mistake: undo by hand or `apply`. Meant to stay: change the code |
+| deleted (`docker rm -f site-blog`) | 1 to add | `apply` brings it back, or remove it from the code |
+| created, unknown to Terraform | nothing. If the code wants the same name: 1 to add, then `apply` fails with a name conflict | import it, or remove it |
+
+**Import** = put an existing thing into the state, without recreating it:
+```hcl
+import {
+  to = docker_container.legacy   # copy of a for_each: docker_container.site["shop"]
+  id = "FULL_CONTAINER_ID"
+}
+```
+1. `docker inspect --format '{{.Id}}' legacy` gives the full ID
+2. Write the `import` block **and** a matching `resource` block
+3. `plan`: look for `forces replacement` before applying. Goal: 1 to import, 0 to destroy
+4. `apply`, then `plan` again until "No changes". The `import` block can then be deleted
+
+- `lifecycle { ignore_changes = [image, env, ports] }` stops a replace caused by fields the provider reads back differently. Danger: real drift in those fields is hidden too
+- After import it is fully managed: removing the resource block destroys it
+- `terraform state rm ADDRESS` = the opposite of import: Terraform forgets it, the real thing keeps running. Remove the resource block too, or the next plan creates it again. Use: another team or project takes it over
+
 ## Pitfalls I hit
 - **No rollback.** What succeeded stays done, what failed is only reported
 - **Renaming a label** = destroy + create, unrelated jobs. The create failed and my running container was gone. Use a `moved` block
@@ -61,9 +86,11 @@ Describe the end state in code; Terraform works out the steps and makes the real
 - **tainted** = created but failed, gets replaced. **deposed** = old one set aside until the new one works
 - **Typo in `-replace`** shows "No changes" without a warning. Check with `state list`
 - **Changed a default and nothing happened?** A `.tfvars` file is overriding it
+- **`A reference to a resource type must be followed by...`**: a text value without quotes, e.g. `image = nginx`
 - **`Argument or block definition required`** in `locals`: the name is missing, every line is `name = value`
 - `docker_image` is owned by Terraform: `destroy` deletes the image too, unless `keep_locally = true`
 
 ## Docs
+- [import](https://developer.hashicorp.com/terraform/language/import) · [state rm](https://developer.hashicorp.com/terraform/cli/commands/state/rm)
 - [input variables](https://developer.hashicorp.com/terraform/language/values/variables) · [outputs](https://developer.hashicorp.com/terraform/language/values/outputs) · [locals](https://developer.hashicorp.com/terraform/language/values/locals)
 - [lifecycle](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle) · [plan](https://developer.hashicorp.com/terraform/cli/commands/plan) · [Docker provider](https://registry.terraform.io/providers/kreuzwerker/docker/latest/docs)
