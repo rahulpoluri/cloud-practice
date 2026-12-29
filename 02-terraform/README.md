@@ -79,6 +79,37 @@ import {
 - After import it is fully managed: removing the resource block destroys it
 - `terraform state rm ADDRESS` = the opposite of import: Terraform forgets it, the real thing keeps running. Remove the resource block too, or the next plan creates it again. Use: another team or project takes it over
 
+## Remote state, locking, workspaces
+**Why not on a laptop:** a colleague without the state file plans to create everything again. **Why not in Git:** secrets in plain text, no locking, always a pull/push behind.
+
+**Backend** = where the state is kept. Common: S3 bucket, Postgres, HCP Terraform (HashiCorp's hosted service: stores and locks the state, can run plan/apply for the team). It must exist before Terraform can use it.
+```hcl
+terraform {
+  backend "pg" {}   # empty: the address holds a password, keep it out of Git
+}
+```
+```bash
+docker run -d --name tfstate-db -e POSTGRES_PASSWORD=learn -p 5433:5432 postgres:16-alpine
+export PG_CONN_STR="postgres://postgres:learn@localhost:5433/postgres?sslmode=disable"   # needed in every new terminal
+terraform init -migrate-state
+docker exec -it tfstate-db psql -U postgres -c "select id, name from terraform_remote_state.states;"
+```
+- Backend changed = run `init` again. `-migrate-state` copies the state over; `-reconfigure` switches without copying it
+- The secrets are still in the remote state: encrypt it and limit who can read it
+- **Locking:** one run at a time. A second one gets `Error acquiring the state lock`. Not the same as `.terraform.lock.hcl` (provider versions)
+
+**Workspace** = a second, separate state for the same code. It starts empty, so `plan` wants to create everything.
+
+| Command | What it does |
+|---|---|
+| `terraform workspace new dev` | creates it and switches to it |
+| `terraform workspace show` / `list` | current one / all |
+| `terraform workspace select default` | switches |
+| `terraform workspace delete dev` | deletes it (switch away first) |
+
+- Good for short-lived copies. For test / staging / production: one folder per environment, each with its own backend and values, because it is easy to apply in the wrong workspace
+- Shared (module): resources, `variables.tf`, `locals.tf`, `outputs.tf`. Per environment: `backend.tf`, `terraform.tfvars`, `import.tf`, the lock file, a small `main.tf` that calls the module
+
 ## Pitfalls I hit
 - **No rollback.** What succeeded stays done, what failed is only reported
 - **Renaming a label** = destroy + create, unrelated jobs. The create failed and my running container was gone. Use a `moved` block
@@ -91,6 +122,7 @@ import {
 - `docker_image` is owned by Terraform: `destroy` deletes the image too, unless `keep_locally = true`
 
 ## Docs
+- [remote state](https://developer.hashicorp.com/terraform/language/state/remote) · [pg backend](https://developer.hashicorp.com/terraform/language/backend/pg) · [workspaces](https://developer.hashicorp.com/terraform/language/state/workspaces)
 - [import](https://developer.hashicorp.com/terraform/language/import) · [state rm](https://developer.hashicorp.com/terraform/cli/commands/state/rm)
 - [input variables](https://developer.hashicorp.com/terraform/language/values/variables) · [outputs](https://developer.hashicorp.com/terraform/language/values/outputs) · [locals](https://developer.hashicorp.com/terraform/language/values/locals)
 - [lifecycle](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle) · [plan](https://developer.hashicorp.com/terraform/cli/commands/plan) · [Docker provider](https://registry.terraform.io/providers/kreuzwerker/docker/latest/docs)
