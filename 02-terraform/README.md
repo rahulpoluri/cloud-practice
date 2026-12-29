@@ -42,6 +42,18 @@ Describe the end state in code; Terraform works out the steps and makes the real
 - `terraform console` tests expressions without changing anything
 - `sensitive = true` hides a value on screen, **not** in the state file
 
+## Many copies, and reading what exists
+| Use | When | How a copy is tracked |
+|---|---|---|
+| `count = 2` | identical copies | by number: `web[0]`, `web[1]` (`count.index`) |
+| `for_each = { shop = 9000 }` | each copy has its own identity or settings | by key: `site["shop"]` (`each.key`, `each.value`) |
+| `data "TYPE" "NAME"` | read something Terraform does not own | read on every plan, never destroyed |
+
+- With `count` over a list, removing the first item renumbers the rest: healthy copies get replaced. `for_each` removes only that key
+- `count` and `for_each` cannot be in the same block; `count.index` works only inside its own block
+- Registry page of a data source: **Required** = what I give, **Read-Only** = what I get back. An `output` prints one of them
+- `terraform plan -destroy` previews a destroy; `terraform state show ADDRESS` lists every field
+
 ## Pitfalls I hit
 - **No rollback.** What succeeded stays done, what failed is only reported
 - **Renaming a label** = destroy + create, unrelated jobs. The create failed and my running container was gone. Use a `moved` block
